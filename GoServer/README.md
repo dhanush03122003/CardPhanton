@@ -73,17 +73,35 @@ Configure the worker with:
 | `OLLAMA_MODEL`      | Local model name, such as `llama3.2`.                     |
 | `GEMINI_API_KEY`    | Gemini API key; keep it out of source control.            |
 | `GEMINI_MODEL`      | Gemini model name, such as `gemini-2.0-flash`.            |
+| `EMAIL_API`         | `gmail_api` for Google Gmail API; any other value uses IMAP (default `imp`). |
 | `IMAP_HOST`         | IMAP TLS endpoint, normally `imap.gmail.com:993`.         |
 | `IMAP_APP_PASSWORD` | Gmail app password; do not use a normal account password. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Google OAuth application credentials; keep the secret private. |
+| `GOOGLE_REDIRECT_URL` | OAuth callback URL ending in `/api/auth/google/callback`. |
+| `FRONTEND_REDIRECT_URL` | Browser destination after OAuth callback. |
 | `TEMPORAL_ADDRESS`  | Temporal frontend address, normally `localhost:7233`.     |
 
-The Temporal task queue is `credit-limit-task-queue`. The normal HTTP server process starts both the API and the Temporal worker. Start it from `GoServer`:
+Google API mode reads saved refresh tokens from `google_oauth_tokens`; signed-in users grant Google access through the card consent flow. Set the Google OAuth redirect URI to the backend callback. The React page at `/google/callback` forwards OAuth query parameters to that backend URL.
+
+The Temporal task queue is `credit-limit-task-queue`. The API server and worker are separate processes. The API connects to Temporal to start refresh workflows; it does not execute workflow activities. Start the API from `GoServer`:
 
 ```bash
 go run ./cmd/myserver
 ```
 
-The embedded worker registers `temporal.LimitExtractionWorkflow` and all methods on `temporal.JobActivities`. It uses 2 minutes for IMAP, 5 minutes for LLM activities with a 60-second retry interval cap, and 10 seconds for database updates. A Temporal server must be running at `TEMPORAL_ADDRESS` before refreshing a card.
+In another terminal, run the worker:
+
+```bash
+go run ./cmd/worker
+```
+
+Both processes require a reachable Temporal server at `TEMPORAL_ADDRESS`. Without it, the API still starts, but refresh requests return `503` because workflow starts are unavailable. The worker registers `temporal.LimitExtractionWorkflow` and its activities. Metadata and body fetches have a 2-minute timeout and up to 3 attempts; LLM activities have a 5-minute timeout and up to 4 attempts with a maximum 60-second retry interval; database activities have a 10-second timeout.
+
+Each card uses a stable Temporal workflow ID (`credit-limit-<card ID>`). Temporal rejects duplicate IDs with HTTP `409 REFRESH_ALREADY_IN_PROGRESS`; completed workflow IDs are also rejected by the configured reuse policy, so another refresh for that card currently needs a new workflow-ID strategy.
+
+The workflow fetches message metadata, asks the LLM to select messages, fetches each selected body in a separate retryable activity, then extracts and saves limits. No messages or no selected messages is a successful run with no updates. Before saving, the extracted card last four must match the requested card; each limit must be finite, non-negative, and at most 1,000,000,000; available limit cannot exceed total limit.
+
+When `EMAIL_API=gmail_api`, Gmail message IDs travel in workflow metadata and retries fetch by that stable ID without process-local caches. Other `EMAIL_API` values select IMAP and use the message UID.
 
 ## Authentication
 
@@ -122,6 +140,7 @@ The base URL is `http://localhost:8080/api` unless `PORT` is changed. JSON error
 | `POST` | `/auth/verify-authentication`                           | Body: `{ "username": "...", "verification": <PublicKeyCredential JSON> }`; sets `auth_token` on success. |
 | `POST` | `/auth/verify-token`                                    | Body must contain `{ "token": "<jwt>" }`; validates the submitted token.                                 |
 | `GET`  | `/auth/generate-conditional-options`                    | Starts discoverable/conditional login; sets `webauthn_session`.                                          |
+| `GET`  | `/auth/google/callback`                                  | Completes the Google OAuth callback and stores consent tokens.                                          |
 
 ### Authenticated user routes
 
@@ -136,6 +155,9 @@ All routes below require a valid `auth_token` cookie or bearer token.
 | `DELETE` | `/auth/authenticator/:id`                  | Deletes one of the current user’s authenticators. |
 | `PUT`    | `/auth/authenticator/:id/nickname`         | Body: `{ "nickname": "New name" }`.               |
 | `POST`   | `/auth/logout`                             | Clears both authentication cookies.               |
+| `GET`    | `/auth/google/consent/:cardID`             | Starts Google consent for a card.                  |
+| `DELETE` | `/auth/google/consent/:cardID`             | Revokes/removes Google consent for a card.         |
+| `GET`    | `/auth/google/consents`                    | Lists cards with Google consent.                   |
 
 ### Card routes
 
@@ -148,7 +170,7 @@ All card routes require authentication. `GET /cards` returns all cards for authe
 | `PUT`    | `/cards/:id`  | Replaces an owned card.                                |
 | `DELETE` | `/cards/:id`  | Deletes an owned card.                                 |
 
-`POST /cards/:id/refresh` starts an asynchronous Temporal credit-limit workflow for an owned card. It returns `202 Accepted` with `card_id`, `workflow_id`, and `run_id`; card values are updated later by the worker. The HTTP server returns `503` when the Temporal client is unavailable.
+`POST /cards/:id/refresh` starts an asynchronous Temporal credit-limit workflow for an owned card. It returns `202 Accepted` with `card_id`, `workflow_id`, and `run_id`; card values are updated later by the worker. It returns `503` when the Temporal client is unavailable and `409 REFRESH_ALREADY_IN_PROGRESS` when Temporal rejects a duplicate workflow ID for that card.
 
 Create and update bodies use:
 
@@ -180,6 +202,7 @@ Every administrator route requires a valid token. Routes marked admin-only also 
 | -------- | ----------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------- |
 | `GET`    | `/admin/status`                           | Authenticated | Returns `{ "isAdmin": true\|false }`.                                                                    |
 | `GET`    | `/admin/admins`                           | Authenticated | Lists administrator accounts.                                                                            |
+| `GET`    | `/admin/refresh-runs`                     | Admin-only    | Lists card refresh workflow runs and statuses.                                                           |
 | `GET`    | `/admin/users`                            | Admin-only    | Lists normal users; supports `search`, `page` (default 1), and `page_size` (default 10, max 100).        |
 | `GET`    | `/admin/users/:id/details`                | Admin-only    | Returns the user, authenticators, user audit logs, admin audit logs, and cards.                          |
 | `PUT`    | `/admin/users/:id/approve`                | Admin-only    | Changes `PENDING_APPROVAL` to `ACTIVE` and records `USER_APPROVED`.                                      |

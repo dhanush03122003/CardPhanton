@@ -1,4 +1,8 @@
-# CardPhanton — Frontend
+# Legacy Flutter Web Client
+
+> This directory is a legacy Flutter Web codebase. The active and only frontend
+> is the React/Vite app in [`../node_client/`](../node_client/README.md). Use
+> this Flutter client only when a task explicitly requests work in `frontend/`.
 
 Flutter Web client for CardPhanton, using passwordless authentication via
 WebAuthn (passkeys) against a session-cookie-backed backend.

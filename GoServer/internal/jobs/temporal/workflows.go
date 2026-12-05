@@ -19,7 +19,6 @@ func LimitExtractionWorkflow(ctx workflow.Context, input SyncWorkflowInput) (err
 	}
 	dbOptions := workflow.ActivityOptions{StartToCloseTimeout: 10 * time.Second}
 
-
 	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, dbOptions), CreateCardSyncRunActivityName, input).Get(ctx, nil); err != nil {
 		return fmt.Errorf("create card sync run: %w", err)
 	}
@@ -39,7 +38,7 @@ func LimitExtractionWorkflow(ctx workflow.Context, input SyncWorkflowInput) (err
 			},
 		).Get(disconnectedCtx, nil)
 	}()
-	
+
 	var metadata []EmailMetadata
 	if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, imapOptions), FetchEmailMetadataActivityName, input).Get(ctx, &metadata); err != nil {
 		return fmt.Errorf("fetch email metadata: %w", err)
@@ -56,12 +55,19 @@ func LimitExtractionWorkflow(ctx workflow.Context, input SyncWorkflowInput) (err
 		if index < 0 || index >= len(metadata) {
 			return fmt.Errorf("llm returned invalid email index %d", index)
 		}
+		var body string
+		if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, imapOptions), FetchEmailBodyActivityName, input.Email, metadata[index]).Get(ctx, &body); err != nil {
+			return fmt.Errorf("fetch email %d body: %w", index, err)
+		}
 		var event *CardEvent
-		if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, llmOptions), ExtractEmailLimitsActivityName, input.Email, metadata[index].UID).Get(ctx, &event); err != nil {
+		if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, llmOptions), ExtractEmailLimitsActivityName, body).Get(ctx, &event); err != nil {
 			return fmt.Errorf("extract email %d: %w", index, err)
 		}
 		if event == nil {
 			continue
+		}
+		if err := ValidateCardEvent(event, input.CardLast4); err != nil {
+			return fmt.Errorf("validate email %d event: %w", index, err)
 		}
 		event.CardID = input.CardID
 		if err := workflow.ExecuteActivity(workflow.WithActivityOptions(ctx, dbOptions), SaveCardEventActivityName, event).Get(ctx, nil); err != nil {

@@ -75,7 +75,7 @@ func (c *Client) RouteEmails(ctx context.Context, emails []jobtemporal.EmailMeta
 		}
 	}
 	if len(selected) == 0 {
-		return nil, fmt.Errorf("LLM did not select any matching email indices")
+		return []int{}, nil
 	}
 
 	return selected, nil

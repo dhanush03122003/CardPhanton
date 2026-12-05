@@ -3,8 +3,8 @@ package temporal
 import (
 	"context"
 	"fmt"
-	"time"
 
+	enumspb "go.temporal.io/api/enums/v1"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
 )
@@ -18,8 +18,9 @@ func (s WorkflowStarter) StartLimitExtraction(ctx context.Context, cardID, pan, 
 		return "", "", fmt.Errorf("temporal client is not configured")
 	}
 	run, err := s.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{
-		ID:        fmt.Sprintf("credit-limit-%d", time.Now().UnixNano()),
-		TaskQueue: CreditLimitTaskQueue,
+		ID:                    fmt.Sprintf("credit-limit-%s", cardID),
+		TaskQueue:             CreditLimitTaskQueue,
+		WorkflowIDReusePolicy: enumspb.WORKFLOW_ID_REUSE_POLICY_REJECT_DUPLICATE,
 	}, LimitExtractionWorkflow, SyncWorkflowInput{CardID: cardID, PAN: pan, BankName: bankName, CardLast4: cardLast4, Email: email})
 	if err != nil {
 		return "", "", err

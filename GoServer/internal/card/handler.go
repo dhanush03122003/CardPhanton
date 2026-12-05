@@ -2,9 +2,11 @@ package card
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"go.temporal.io/api/serviceerror"
 
 	"webauthn-server/internal/apierrors"
 	"webauthn-server/internal/config"
@@ -87,6 +89,11 @@ func (h *CardHandler) RefreshCard(c *gin.Context) {
 	}
 	workflowID, runID, err := h.workflow.StartLimitExtraction(c.Request.Context(), card.ID, card.PAN, card.BankName, card.PAN[len(card.PAN)-4:], card.Email)
 	if err != nil {
+		var alreadyStarted *serviceerror.WorkflowExecutionAlreadyStarted
+		if errors.As(err, &alreadyStarted) {
+			apierrors.Error(c, http.StatusConflict, "REFRESH_ALREADY_IN_PROGRESS", "Refresh Already In Progress", "A credit-limit refresh is already running for this card.")
+			return
+		}
 		apierrors.Error(c, http.StatusBadGateway, "WORKFLOW_START_FAILED", "Workflow Start Failed", "The credit-limit workflow could not be started.")
 		return
 	}

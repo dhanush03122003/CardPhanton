@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"hash/fnv"
 	"log"
 	"net/mail"
 	"strings"
-	"sync"
 	"time"
 
 	jobtemporal "webauthn-server/internal/jobs/temporal"
@@ -26,7 +24,6 @@ type RefreshTokenFunc func(ctx context.Context, email string) (string, error)
 type GoogleClient struct {
 	oauthConfig     *oauth2.Config
 	getRefreshToken RefreshTokenFunc
-	uidToGmailID    sync.Map // Bridges uint32 UID -> Gmail string Message ID
 }
 
 // NewGoogleClient initializes the Gmail API client using your OAuth credentials
@@ -88,7 +85,7 @@ func (c *GoogleClient) FetchRecentMetadata(ctx context.Context, email, bankName,
 		bankKeyword = strings.ToLower(bankFields[0])
 	}
 	cardTrimmed := strings.TrimSpace(cardLast4)
-queryParts := []string{
+	queryParts := []string{
 		"newer_than:30d",
 		"label:INBOX",      // Must currently be in the inbox (not archived)
 		"category:primary", // Must be in the Primary tab (not Promotions/Updates)
@@ -146,20 +143,16 @@ queryParts := []string{
 			continue
 		}
 
-		// Convert Gmail string ID to a deterministic uint32 and store in map for FetchFullBodyByUID
-		uid := hashGmailIDToUint32(msg.Id)
-		c.uidToGmailID.Store(uid, msg.Id)
-
 		item := jobtemporal.EmailMetadata{
-			Index:   len(result),
-			UID:     uid,
-			Date:    dateStr,
-			Subject: subject,
-			Snippet: snippet(bodyText),
+			Index:     len(result),
+			MessageID: msg.Id,
+			Date:      dateStr,
+			Subject:   subject,
+			Snippet:   snippet(bodyText),
 		}
 
-		log.Printf("[Gmail API] MATCHED [%02d] | UID: %d (GmailID: %s) | From: %s | Date: %s | Subject: %q",
-			item.Index, item.UID, msg.Id, from, item.Date, item.Subject)
+		log.Printf("[Gmail API] MATCHED [%02d] | MessageID: %s | From: %s | Date: %s | Subject: %q",
+			item.Index, item.MessageID, from, item.Date, item.Subject)
 
 		result = append(result, item)
 	}
@@ -167,16 +160,15 @@ queryParts := []string{
 	return result, nil
 }
 
-func (c *GoogleClient) FetchFullBodyByUID(ctx context.Context, email string, uid uint32) (string, error) {
+func (c *GoogleClient) FetchFullBody(ctx context.Context, email string, metadata jobtemporal.EmailMetadata) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 
-	val, ok := c.uidToGmailID.Load(uid)
-	if !ok {
-		return "", fmt.Errorf("gmail message ID not found in cache for uid %d", uid)
+	gmailMsgID := metadata.MessageID
+	if gmailMsgID == "" {
+		return "", fmt.Errorf("gmail message ID is required")
 	}
-	gmailMsgID := val.(string)
 
 	svc, err := c.getService(ctx, email)
 	if err != nil {
@@ -188,7 +180,7 @@ func (c *GoogleClient) FetchFullBodyByUID(ctx context.Context, email string, uid
 		Context(ctx).
 		Do()
 	if err != nil {
-		return "", fmt.Errorf("gmail get full message %s (uid %d): %w", gmailMsgID, uid, err)
+		return "", fmt.Errorf("gmail get full message %s: %w", gmailMsgID, err)
 	}
 
 	bodyText := extractBodyFromPayload(msg.Payload)
@@ -283,10 +275,4 @@ func formatGmailDate(msg *gmail.Message) string {
 		return parsed.Format(time.RFC3339)
 	}
 	return time.Now().Format(time.RFC3339)
-}
-
-func hashGmailIDToUint32(gmailID string) uint32 {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(gmailID))
-	return h.Sum32()
 }

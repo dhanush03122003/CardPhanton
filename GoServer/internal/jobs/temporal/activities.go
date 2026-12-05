@@ -9,7 +9,7 @@ import (
 
 type EmailClient interface {
 	FetchRecentMetadata(ctx context.Context, email, bankName, cardLast4 string) ([]EmailMetadata, error)
-	FetchFullBodyByUID(ctx context.Context, email string, uid uint32) (string, error)
+	FetchFullBody(ctx context.Context, email string, metadata EmailMetadata) (string, error)
 }
 
 type LLMClient interface {
@@ -25,8 +25,8 @@ type CardEventRepository interface {
 
 type JobActivities struct {
 	Email EmailClient
-	LLM  LLMClient
-	Repo CardEventRepository
+	LLM   LLMClient
+	Repo  CardEventRepository
 }
 
 func (a *JobActivities) FetchEmailMetadataActivity(ctx context.Context, input SyncWorkflowInput) ([]EmailMetadata, error) {
@@ -46,13 +46,16 @@ func (a *JobActivities) RouteEmailsLLMActivity(ctx context.Context, metadata []E
 	return a.LLM.RouteEmails(ctx, metadata)
 }
 
-func (a *JobActivities) ExtractEmailLimitsActivity(ctx context.Context, email string, uid uint32) (*CardEvent, error) {
-	if a == nil || a.Email == nil || a.LLM == nil {
-		return nil, fmt.Errorf("imap client and llm client are required")
+func (a *JobActivities) FetchEmailBodyActivity(ctx context.Context, email string, metadata EmailMetadata) (string, error) {
+	if a == nil || a.Email == nil {
+		return "", fmt.Errorf("email client is not configured")
 	}
-	body, err := a.Email.FetchFullBodyByUID(ctx, email, uid)
-	if err != nil {
-		return nil, err
+	return a.Email.FetchFullBody(ctx, email, metadata)
+}
+
+func (a *JobActivities) ExtractEmailLimitsActivity(ctx context.Context, body string) (*CardEvent, error) {
+	if a == nil || a.LLM == nil {
+		return nil, fmt.Errorf("llm client is not configured")
 	}
 	return a.LLM.ExtractCardLimits(ctx, body)
 }

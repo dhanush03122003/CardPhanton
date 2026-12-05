@@ -12,7 +12,7 @@ import (
 
 type EmailClient interface {
 	FetchRecentMetadata(ctx context.Context, email, bankName, cardLast4 string) ([]jobtemporal.EmailMetadata, error)
-	FetchFullBodyByUID(ctx context.Context, email string, uid uint32) (string, error)
+	FetchFullBody(ctx context.Context, email string, metadata jobtemporal.EmailMetadata) (string, error)
 }
 
 func extractTextFromHTML(htmlBytes []byte) string {

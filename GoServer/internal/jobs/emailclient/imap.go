@@ -196,7 +196,8 @@ func (c *IMAPClient) FetchRecentMetadata(ctx context.Context, email, bankName, c
 	return result, nil
 }
 
-func (c *IMAPClient) FetchFullBodyByUID(ctx context.Context, email string, uid uint32) (string, error) {
+func (c *IMAPClient) FetchFullBody(ctx context.Context, email string, metadata jobtemporal.EmailMetadata) (string, error) {
+	uid := metadata.UID
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

@@ -7,6 +7,7 @@ const CreditLimitTaskQueue = "credit-limit-task-queue"
 const (
 	FetchEmailMetadataActivityName = "FetchEmailMetadataActivity"
 	RouteEmailsLLMActivityName     = "RouteEmailsLLMActivity"
+	FetchEmailBodyActivityName     = "FetchEmailBodyActivity"
 	ExtractEmailLimitsActivityName = "ExtractEmailLimitsActivity"
 	CreateCardSyncRunActivityName  = "CreateCardSyncRunActivity"
 	SaveCardEventActivityName      = "SaveCardEventActivity"
@@ -38,11 +39,12 @@ type CardSyncRunStatusUpdate struct {
 }
 
 type EmailMetadata struct {
-	Index   int    `json:"index"`
-	UID     uint32 `json:"uid"`
-	Date    string `json:"date"`
-	Subject string `json:"subject"`
-	Snippet string `json:"snippet"`
+	Index     int    `json:"index"`
+	UID       uint32 `json:"uid"`
+	MessageID string `json:"message_id,omitempty"`
+	Date      string `json:"date"`
+	Subject   string `json:"subject"`
+	Snippet   string `json:"snippet"`
 }
 
 type RouterOutput struct {
